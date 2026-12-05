@@ -24,6 +24,8 @@ class MetricFinding:
 
 def evaluate(result: AnalysisResult) -> list[MetricFinding]:
     findings = []
+    if not result.metrics_valid:
+        return findings
     for key, value in result.summary.items():
         ref = REFERENCES.get(key)
         if ref is None:
@@ -42,6 +44,23 @@ def evaluate(result: AnalysisResult) -> list[MetricFinding]:
             reference=f"{ref.low:g} – {ref.high:g} {ref.unit}", status=status,
             message=msg, source=ref.source))
     return findings
+
+
+GAIT_ICON = {"corrida": "✅", "duvidoso": "⚠️", "caminhada": "⚠️",
+             "sem_corrida": "⛔", "insuficiente": "⛔"}
+
+
+def gait_check_lines(result: AnalysisResult) -> list[str]:
+    """Bloco do relatório com o resultado da verificação de corrida."""
+    g = result.gait
+    if g is None:
+        return []
+    out = [f"> {GAIT_ICON[g.status]} **{g.message}**"
+           + (f" (confiança {g.confidence:.0%})" if g.status in ("corrida", "duvidoso") else "")]
+    for r in g.reasons:
+        out.append(f"> - {r}")
+    out.append("")
+    return out
 
 
 def _asymmetry_notes(result: AnalysisResult) -> list[str]:
@@ -63,12 +82,14 @@ def build_markdown(result: AnalysisResult, findings: list[MetricFinding] | None 
     lines = [
         f"# Relatório de Biomecânica da Corrida – vista {result.view}",
         "",
+        *gait_check_lines(result),
         f"- Duração analisada: {result.n_frames / result.fps:.1f} s "
         f"({result.n_frames} frames @ {result.fps:.0f} fps)",
         f"- Estimador de pose: {m.get('pose_backend', '-')}",
         f"- Taxa de detecção do corredor: {m.get('detection_rate', 0):.0%}",
-        f"- Método da cadência: {m.get('cadence_method', '-')}",
     ]
+    if result.metrics_valid:
+        lines.append(f"- Método da cadência: {m.get('cadence_method', '-')}")
     if result.view == "lateral":
         lado = {"L": "esquerdo", "R": "direito"}.get(m.get("reference_side"), "?")
         lines.append(f"- Lado de referência (mais próximo da câmera): {lado}")
@@ -77,6 +98,14 @@ def build_markdown(result: AnalysisResult, findings: list[MetricFinding] | None 
                          "estimados pelo tornozelo.")
         if not m.get("px_per_cm"):
             lines.append("- ⚠️ Altura não informada: distâncias reportadas apenas em % da perna.")
+    if not result.metrics_valid:
+        lines += ["", "## Métricas não calculadas", "",
+                  "Como não foi detectada corrida no vídeo, as métricas biomecânicas não "
+                  "foram reportadas (seriam valores sem significado).", "",
+                  "Verifique se o vídeo mostra alguém correndo de corpo inteiro por pelo "
+                  "menos alguns segundos, com a câmera na vista escolhida "
+                  f"({result.view})."]
+        return "\n".join(lines)
     lines += ["", "## Resumo das métricas", "",
               "| | Métrica | Valor | Referência | Status |",
               "|---|---|---|---|---|"]

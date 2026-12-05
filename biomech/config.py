@@ -63,6 +63,7 @@ class ProcessingConfig:
     max_gap_s: float = 0.25              # lacunas maiores não são interpoladas
     min_step_time_s: float = 0.22        # ~270 spm (limite físico superior)
     runner_height_cm: Optional[float] = None  # habilita conversão px -> cm
+    require_running: bool = True         # sem corrida detectada => métricas não são reportadas
     draw_angles: bool = True
     export_h264: bool = True             # re-encode p/ reprodução no navegador
 

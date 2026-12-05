@@ -19,6 +19,7 @@ import json
 import logging
 import shutil
 import subprocess
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -172,13 +173,24 @@ def draw_frame_annotations(img: np.ndarray, pts: np.ndarray, row, res: AnalysisR
             cv2.line(img, _ipt(pts[LM.L_HIP, :2]), _ipt(pts[LM.R_HIP, :2]), (0, 255, 0), 2)
 
 
+def _ascii(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+
+
 def draw_hud(img: np.ndarray, res: AnalysisResult, row, t: float, scale: float) -> None:
     """Painel fixo no canto superior esquerdo com métricas globais + instantâneas."""
     s = res.summary
     lines = [f"t = {t:5.2f} s   |   vista {res.view}"]
-    if s.get("cadence_spm"):
+    if not res.metrics_valid:
+        # putText do OpenCV não desenha acentos
+        lines.append("!! " + _ascii(res.gait.message))
+    if not res.metrics_valid:
+        pass  # só o aviso; valores instantâneos não fazem sentido sem corrida
+    elif s.get("cadence_spm"):
         lines.append(f"Cadencia: {s['cadence_spm']:.0f} spm")
-    if res.view == "lateral":
+    if not res.metrics_valid:
+        pass
+    elif res.view == "lateral":
         tr = _val(row, "trunk_lean_deg")
         if tr is not None:
             lines.append(f"Tronco (inst.): {tr:5.1f} deg")
@@ -196,13 +208,14 @@ def draw_hud(img: np.ndarray, res: AnalysisResult, row, t: float, scale: float) 
 
     fsc = 0.5 * scale + 0.15
     lh = int(26 * scale + 6)
-    w = int(330 * scale + 40)
+    w = int(max(330, 9.5 * max(len(x) for x in lines)) * scale + 40)
     overlay = img.copy()
     cv2.rectangle(overlay, (8, 8), (8 + w, 8 + lh * len(lines) + 10), (0, 0, 0), -1)
     cv2.addWeighted(overlay, 0.55, img, 0.45, 0, img)
     for i, txt in enumerate(lines):
+        color = (60, 60, 255) if txt.startswith("!!") else C_TEXT
         cv2.putText(img, txt, (16, 8 + lh * (i + 1)), cv2.FONT_HERSHEY_SIMPLEX, fsc,
-                    C_TEXT, 1, cv2.LINE_AA)
+                    color, 1, cv2.LINE_AA)
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +271,8 @@ class VideoAnalyzer:
                              "Verifique enquadramento/iluminação.")
         result = analyze(clean, raw, fps, self.view, self.cfg)
         result.meta["detection_rate"] = float(detected)
+        if result.gait is not None:
+            log.info("Verificação de corrida: %s", result.gait.message)
         return clean, result
 
     # -- 2ª passagem --------------------------------------------------------

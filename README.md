@@ -23,6 +23,7 @@ biomecanic_run/
 │   ├── config.py             # Índices dos landmarks, parâmetros, FAIXAS DE REFERÊNCIA
 │   ├── pose_estimator.py     # Interface PoseEstimator + MediaPipe + YOLOv8-Pose
 │   ├── geometry.py           # Ângulos 2D vetorizados (joelho, tronco, tíbia, FPPA)
+│   ├── gait_check.py         # Verifica se o vídeo tem corrida antes de liberar métricas
 │   ├── signal_processing.py  # Interpolação, Butterworth, eventos da passada, cadência/FFT
 │   ├── metrics.py            # Métricas por vista -> AnalysisResult
 │   ├── video_processor.py    # MÓDULO PRINCIPAL: pipeline 2 passagens + desenho + export
@@ -127,6 +128,28 @@ Testes:
 ```bash
 python -m pytest -q
 ```
+
+## Verificação: o vídeo tem corrida?
+
+Antes de reportar qualquer número, `biomech/gait_check.py` confere se o vídeo
+realmente mostra alguém correndo. O sinal usado é a diferença entre os
+tornozelos (horizontal na vista lateral, vertical na posterior), normalizada
+pelo comprimento da perna, pois na corrida as pernas oscilam em oposição de fase:
+
+| Critério | Regra |
+|---|---|
+| Dados suficientes | tornozelos visíveis por ≥ 2 s e em ≥ 60 % do vídeo |
+| Amplitude | variação ≥ 0,35 perna (lateral) / ≥ 0,12 perna (posterior) |
+| Regularidade | autocorrelação no período da passada ≥ 0,3 (≥ 0,5 = confiável) |
+| Cadência | ≥ 135 spm; abaixo disso, provável caminhada |
+
+Resultados possíveis: ✅ `corrida`, ⚠️ `duvidoso` (pouco regular), ⚠️ `caminhada`
+(métricas mantidas, mas as referências são de corrida), ⛔ `sem_corrida` e
+⛔ `insuficiente`. Nos dois últimos, as métricas **não são reportadas**: o
+relatório explica o motivo, o vídeo mostra o aviso, a interface exibe um erro e
+a CLI termina com código de saída 2. Para calcular mesmo assim, use `--force`
+(ou `ProcessingConfig(require_running=False)`). Os limiares ficam no topo de
+`gait_check.py`.
 
 ## Métricas e metodologia
 

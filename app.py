@@ -63,6 +63,18 @@ if out:
     res = out.result
     findings = evaluate(res)
 
+    # Verificação: o vídeo mostra alguém correndo?
+    g = res.gait
+    if g is not None:
+        detail = "\n".join(f"- {r}" for r in g.reasons)
+        if not res.metrics_valid:
+            st.error(f"⛔ **{g.message}.** As métricas não foram calculadas.\n\n{detail}")
+        elif g.status in ("caminhada", "duvidoso"):
+            st.warning(f"⚠️ **{g.message}.**\n\n{detail}")
+        else:
+            st.success(f"✅ {g.message} (confiança {g.confidence:.0%}, "
+                       f"~{g.cadence_estimate_spm:.0f} spm)")
+
     col_v, col_m = st.columns([3, 2])
     with col_v:
         st.subheader("Vídeo processado")
@@ -72,6 +84,8 @@ if out:
                            mime="video/mp4")
     with col_m:
         st.subheader("Métricas")
+        if not res.metrics_valid:
+            st.info("Sem métricas: nenhuma corrida detectada.")
         cards = [f for f in findings if f.value is not None]
         for i in range(0, len(cards), 2):
             cols = st.columns(2)
@@ -82,7 +96,10 @@ if out:
     st.subheader("Gráficos")
     t1, t2 = st.tabs(["Séries temporais", "Ciclo normalizado"])
     t1.pyplot(plot_timeseries(res))
-    t2.pyplot(plot_cycles(res))
+    if res.metrics_valid:
+        t2.pyplot(plot_cycles(res))
+    else:
+        t2.info("Sem ciclos de passada: nenhuma corrida detectada.")
 
     st.subheader("Relatório")
     md = build_markdown(res, findings)
@@ -97,4 +114,4 @@ if out:
                        file_name=out.json_path.name)
 
     with st.expander("Dados brutos por frame"):
-        st.dataframe(pd.read_csv(out.csv_path), use_container_width=True)
+        st.dataframe(pd.read_csv(out.csv_path), width="stretch")

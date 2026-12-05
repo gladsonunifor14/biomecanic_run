@@ -25,12 +25,14 @@ def main() -> None:
                    help="lite | full | heavy (YOLO: n | m | x) ou arquivo de pesos YOLO, "
                         "ex.: yolov8s-pose.pt")
     p.add_argument("--out", type=Path, default=Path("outputs"))
+    p.add_argument("--force", action="store_true",
+                   help="calcula as métricas mesmo se nenhuma corrida for detectada")
     p.add_argument("--no-video", action="store_true", help="não renderiza o vídeo anotado")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = ProcessingConfig(pose_backend=args.backend, model_variant=args.model,
-                           runner_height_cm=args.height)
+                           runner_height_cm=args.height, require_running=not args.force)
 
     def progress(frac, msg):
         print(f"\r[{frac:6.1%}] {msg:<60}", end="", flush=True)
@@ -44,10 +46,15 @@ def main() -> None:
     report_path.write_text(report, encoding="utf-8")
 
     print(report)
+    gait = out.result.gait
+    if not out.result.metrics_valid:
+        print(f"\n⛔ {gait.message}. Métricas não calculadas.")
     print("\nArquivos gerados:")
     for f in [out.video_path, out.csv_path, out.json_path, report_path, *figs]:
         if f:
             print("  -", f)
+    if not out.result.metrics_valid:
+        raise SystemExit(2)  # código de saída != 0 para uso em scripts/lote
 
 
 if __name__ == "__main__":

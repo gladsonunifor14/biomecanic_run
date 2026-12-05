@@ -20,6 +20,7 @@ import pandas as pd
 
 from . import geometry as geo
 from . import signal_processing as sp
+from .gait_check import GaitCheck, assess_running
 from .config import LEG_LENGTH_RATIO, LM, ProcessingConfig
 
 SIDES = ("L", "R")
@@ -42,10 +43,18 @@ class AnalysisResult:
     per_side: dict[str, dict[str, Optional[float]]]  # métricas por lado
     cycles: dict[str, np.ndarray] = field(default_factory=dict)  # curvas 0–100 % (n_ciclos, 101)
     meta: dict = field(default_factory=dict)
+    gait: Optional[GaitCheck] = None               # verificação "há corrida no vídeo?"
+    metrics_suppressed: bool = False               # True => sem corrida, métricas apagadas
+
+    @property
+    def metrics_valid(self) -> bool:
+        return not self.metrics_suppressed
 
     def to_dict(self) -> dict:
         return {
             "view": self.view, "fps": self.fps, "n_frames": self.n_frames,
+            "gait_check": self.gait.to_dict() if self.gait else None,
+            "metrics_suppressed": self.metrics_suppressed,
             "summary": self.summary, "per_side": self.per_side,
             "events": self.events, "meta": self.meta,
         }
@@ -346,7 +355,27 @@ def analyze_posterior(lm: np.ndarray, raw: np.ndarray, fps: float,
 def analyze(lm_clean: np.ndarray, lm_raw: np.ndarray, fps: float, view: str,
             cfg: ProcessingConfig) -> AnalysisResult:
     if view == "lateral":
-        return analyze_lateral(lm_clean, lm_raw, fps, cfg)
-    if view == "posterior":
-        return analyze_posterior(lm_clean, lm_raw, fps, cfg)
-    raise ValueError("view deve ser 'lateral' ou 'posterior'")
+        res = analyze_lateral(lm_clean, lm_raw, fps, cfg)
+    elif view == "posterior":
+        res = analyze_posterior(lm_clean, lm_raw, fps, cfg)
+    else:
+        raise ValueError("view deve ser 'lateral' ou 'posterior'")
+
+    res.gait = assess_running(lm_clean, fps, view)
+    if res.gait.blocks_metrics and cfg.require_running:
+        _suppress_metrics(res)
+    return res
+
+
+def _suppress_metrics(res: AnalysisResult) -> None:
+    """Sem corrida no vídeo: apaga as métricas (seriam números sem sentido),
+    guardando os valores brutos em ``meta`` apenas para depuração."""
+    res.metrics_suppressed = True
+    res.meta["summary_unvalidated"] = dict(res.summary)
+    res.summary = {k: None for k in res.summary}
+    for side in res.per_side.values():
+        for k, v in side.items():
+            if isinstance(v, float) and k != "visibility":
+                side[k] = None
+    res.events = {kind: {s: [] for s in sides} for kind, sides in res.events.items()}
+    res.cycles = {k: np.empty((0, 101)) for k in res.cycles}
