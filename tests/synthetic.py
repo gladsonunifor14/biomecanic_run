@@ -31,7 +31,19 @@ def lateral_gait(cadence_spm=175.0, fps=60.0, seconds=8.0, trunk_deg=7.0,
         lm[:, foot, 0], lm[:, foot, 1] = ankle_x + direction * 35, ankle_y + 15
         lm[:, sh, 0], lm[:, sh, 1] = sx, sy
     lm[:, LM.NOSE, 0], lm[:, LM.NOSE, 1] = sx + direction * 20, sy - 60
+    for ear in (LM.L_EAR, LM.R_EAR):
+        lm[:, ear, 0], lm[:, ear, 1] = sx - direction * 10, sy - 65
     return lm, fps
+
+
+def as_yolo(lm):
+    """Simula a saída do YOLOv8-Pose: só os 17 pontos COCO existem."""
+    from biomech.pose_estimator import COCO_TO_MEDIAPIPE
+    out = np.full_like(lm, np.nan)
+    out[..., 3] = 0.0
+    keep = list(COCO_TO_MEDIAPIPE.values())
+    out[:, keep] = lm[:, keep]
+    return out
 
 
 def posterior_gait(cadence_spm=170.0, fps=60.0, seconds=8.0, valgus_px=25.0):

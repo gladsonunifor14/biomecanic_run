@@ -1,0 +1,4 @@
+# Dependências extras para usar o YOLOv8-Pose (--backend yolo)
+-r requirements.txt
+ultralytics>=8.1     # instala PyTorch; para CPU apenas, instale antes:
+                     # pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu

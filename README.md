@@ -1,6 +1,7 @@
 # 🏃 biomecanic_run — Análise Biomecânica da Corrida por Vídeo
 
-Sistema em Python que estima a pose do corredor (MediaPipe PoseLandmarker),
+Sistema em Python que estima a pose do corredor (MediaPipe PoseLandmarker ou
+YOLOv8-Pose),
 calcula métricas biomecânicas frame a frame em vídeos de **vista lateral** e
 **vista posterior**, e gera:
 
@@ -17,9 +18,10 @@ biomecanic_run/
 ├── app.py                    # Interface Streamlit (upload, vídeo, gráficos, relatório)
 ├── run_analysis.py           # CLI (processamento em lote / sem interface)
 ├── requirements.txt
+├── requirements-yolo.txt     # extras para o YOLOv8-Pose (ultralytics/PyTorch)
 ├── biomech/
 │   ├── config.py             # Índices dos landmarks, parâmetros, FAIXAS DE REFERÊNCIA
-│   ├── pose_estimator.py     # Interface PoseEstimator + MediaPipe (troca p/ YOLOv8 aqui)
+│   ├── pose_estimator.py     # Interface PoseEstimator + MediaPipe + YOLOv8-Pose
 │   ├── geometry.py           # Ângulos 2D vetorizados (joelho, tronco, tíbia, FPPA)
 │   ├── signal_processing.py  # Interpolação, Butterworth, eventos da passada, cadência/FFT
 │   ├── metrics.py            # Métricas por vista -> AnalysisResult
@@ -76,6 +78,19 @@ sudo apt-get install -y libegl1 libgles2
 O modelo `pose_landmarker_{lite|full|heavy}.task` é baixado automaticamente para
 `models/` na primeira execução.
 
+Para usar o **YOLOv8-Pose** (opcional; instala o PyTorch). Em máquinas sem GPU,
+instale antes o PyTorch para CPU, que é bem menor:
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
+
+```bash
+pip install -r requirements-yolo.txt
+```
+
+Os pesos `yolov8{n|m|x}-pose.pt` também são baixados para `models/` na primeira execução.
+
 ## Uso
 
 Interface web:
@@ -92,6 +107,16 @@ python run_analysis.py meu_video_lateral.mp4 --view lateral --height 178
 
 ```bash
 python run_analysis.py meu_video_costas.mp4 --view posterior --model heavy
+```
+
+Com YOLOv8-Pose (`--model lite|full|heavy` = yolov8n/m/x, ou um arquivo de pesos):
+
+```bash
+python run_analysis.py meu_video_lateral.mp4 --backend yolo --model full --height 178
+```
+
+```bash
+python run_analysis.py meu_video_lateral.mp4 --backend yolo --model yolo11m-pose.pt
 ```
 
 Saídas em `outputs/`: `*_analise.mp4`, `*_series.png`, `*_ciclos.png`,
@@ -142,13 +167,27 @@ e podem ser ajustadas por nível do atleta ou velocidade.
 - Corredor ocupando ≥ 50 % da altura do quadro, roupas justas e contrastantes.
 - 10–20 s de corrida em ritmo estável (esteira facilita a análise).
 
-## Usar YOLOv8-Pose em vez do MediaPipe
+## MediaPipe × YOLOv8-Pose
 
-Implemente uma classe derivada de `biomech.pose_estimator.PoseEstimator` cujo
-`process()` retorne um array `(33, 4)` com os 17 keypoints COCO mapeados para os
-índices do MediaPipe (ombros 11/12, quadris 23/24, joelhos 25/26, tornozelos
-27/28) e `NaN` nos demais, e passe-a para `VideoAnalyzer(view, cfg, estimator=...)`.
-Sem calcanhar e ponta do pé, use o tornozelo no lugar do calcanhar para os eventos.
+| | MediaPipe | YOLOv8-Pose |
+|---|---|---|
+| Pontos | 33 (inclui calcanhar e ponta do pé) | 17 COCO (sem pé) |
+| Várias pessoas no quadro | segue 1 pessoa | detecta todas e segue o corredor |
+| Velocidade em CPU | rápido | `n` rápido; `m`/`x` lentos sem GPU |
+| GPU | não necessária | usa CUDA automaticamente se disponível |
+
+Como o YOLOv8-Pose é integrado (`YoloPoseEstimator`):
+- os 17 keypoints COCO são mapeados para os índices do MediaPipe; os pontos que
+  não existem ficam `NaN` e a confiança de cada keypoint vira a "visibilidade";
+- **seleção do corredor**: no 1º frame, a pessoa com maior área × confiança; nos
+  seguintes, a mais próxima da posição anterior (ou de novo a maior, se o
+  corredor for perdido) — útil em pista/rua com outras pessoas passando;
+- **sem calcanhar/ponta do pé**: o contato inicial e a retirada do pé usam o
+  tornozelo (erro típico de mais 1–2 frames) e a direção da corrida vem da
+  orientação da cabeça (nariz − orelhas). O relatório avisa quando isso ocorre.
+
+Outro estimador (ex.: RTMPose, OpenPose) pode ser plugado criando uma subclasse
+de `PoseEstimator` e passando-a para `VideoAnalyzer(view, cfg, estimator=...)`.
 
 ## Limitações
 

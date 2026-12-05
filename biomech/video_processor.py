@@ -221,7 +221,8 @@ class VideoAnalyzer:
     def extract_landmarks(self, video_path: str | Path,
                           progress: Optional[ProgressFn] = None) -> tuple[np.ndarray, VideoInfo]:
         info = read_video_info(video_path)
-        est = self._estimator or create_estimator("mediapipe", variant=self.cfg.model_variant)
+        est = self._estimator or create_estimator(self.cfg.pose_backend,
+                                                  variant=self.cfg.model_variant)
         cap = cv2.VideoCapture(str(video_path))
         frames = []
         i = 0
@@ -304,7 +305,9 @@ class VideoAnalyzer:
 
         raw, info = self.extract_landmarks(video_path, progress)
         clean, result = self.compute(raw, info.fps)
-        result.meta.update(width=info.width, height=info.height, source=str(video_path))
+        result.meta.update(width=info.width, height=info.height, source=str(video_path),
+                           pose_backend=(type(self._estimator).__name__ if self._estimator
+                                         else self.cfg.pose_backend))
 
         landmarks_path = out_dir / f"{stem}_landmarks.npz"
         np.savez_compressed(landmarks_path, raw=raw, clean=clean, fps=info.fps)

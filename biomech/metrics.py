@@ -86,8 +86,23 @@ def _normalize_cycles(series: np.ndarray, events: np.ndarray, fps: float,
 
 
 def _side_visibility(raw: np.ndarray, side: str) -> float:
-    idx = [_IDX[side][k] for k in ("hip", "knee", "ankle", "heel")]
+    # Calcanhar fica de fora: não existe no YOLOv8-Pose (COCO 17 pontos)
+    idx = [_IDX[side][k] for k in ("hip", "knee", "ankle")]
     return float(np.nanmean(raw[:, idx, 3]))
+
+
+def _pt_or(lm: np.ndarray, j: int, fallback: int) -> np.ndarray:
+    """Ponto ``j``; onde estiver ausente usa ``fallback`` (ex.: calcanhar -> tornozelo).
+
+    Necessário para o YOLOv8-Pose, que não estima calcanhar nem ponta do pé.
+    """
+    p, f = _pt(lm, j), _pt(lm, fallback)
+    return np.where(np.isnan(p), f, p)
+
+
+def has_foot_landmarks(lm: np.ndarray) -> bool:
+    """True se calcanhar e ponta do pé foram estimados (MediaPipe)."""
+    return bool(np.isfinite(lm[:, [LM.L_HEEL, LM.R_HEEL, LM.L_FOOT, LM.R_FOOT], 0]).mean() > 0.3)
 
 
 def _leg_length_px(lm: np.ndarray, side: str) -> Optional[float]:
@@ -100,18 +115,35 @@ def _leg_length_px(lm: np.ndarray, side: str) -> Optional[float]:
 def _forward_sign(lm: np.ndarray) -> float:
     """Direção de corrida na imagem (+1 = para a direita, −1 = para a esquerda).
 
-    Usa a orientação do pé (ponta − calcanhar), que funciona mesmo em esteira,
-    onde o quadril não se desloca na imagem. Fallback: nariz vs. orelha/quadril.
+    Ordem de critérios (todos funcionam em esteira, onde o quadril não se
+    desloca na imagem):
+      1. orientação do pé (ponta − calcanhar)          — MediaPipe;
+      2. orientação da cabeça (nariz − orelhas)        — MediaPipe e YOLOv8-Pose;
+      3. deslocamento da pelve na imagem (pista/rua);
+      4. nariz vs. quadril.
     """
-    votes = []
-    for s in SIDES:
-        d = _pt(lm, _IDX[s]["foot"])[:, 0] - _pt(lm, _IDX[s]["heel"])[:, 0]
-        votes.append(d[~np.isnan(d)])
-    v = np.concatenate(votes)
-    if v.size:
-        return 1.0 if np.median(v) >= 0 else -1.0
-    d = _pt(lm, LM.NOSE)[:, 0] - geo.midpoint(_pt(lm, LM.L_HIP), _pt(lm, LM.R_HIP))[:, 0]
-    return 1.0 if np.nanmedian(d) >= 0 else -1.0
+    def vote(d) -> Optional[float]:
+        d = np.asarray(d)[np.isfinite(d)]
+        if d.size < 5 or abs(np.median(d)) < 1e-6:
+            return None
+        return 1.0 if np.median(d) > 0 else -1.0
+
+    foot = np.concatenate([_pt(lm, _IDX[s]["foot"])[:, 0] - _pt(lm, _IDX[s]["heel"])[:, 0]
+                           for s in SIDES])
+    ears_x = np.nanmean(np.stack([_pt(lm, LM.L_EAR)[:, 0], _pt(lm, LM.R_EAR)[:, 0]]), axis=0) \
+        if np.isfinite(lm[:, [LM.L_EAR, LM.R_EAR], 0]).any() else np.full(len(lm), np.nan)
+    head = _pt(lm, LM.NOSE)[:, 0] - ears_x
+    pelvis_x = geo.midpoint(_pt(lm, LM.L_HIP), _pt(lm, LM.R_HIP))[:, 0]
+    valid = np.isfinite(pelvis_x)
+    leg = _leg_length_px(lm, "L") or _leg_length_px(lm, "R") or np.inf
+    shift = pelvis_x[valid][-1] - pelvis_x[valid][0] if valid.sum() > 1 else 0.0
+    travel = [shift] * 10 if abs(shift) > 2 * leg else []  # cruzou ≥ 2 pernas de distância
+    nose_hip = _pt(lm, LM.NOSE)[:, 0] - pelvis_x
+    for d in (foot, head, travel, nose_hip):
+        v = vote(d)
+        if v is not None:
+            return v
+    return 1.0
 
 
 def _cadence(events_per_side: list[np.ndarray], pelvis_y: np.ndarray, fps: float,
@@ -168,7 +200,9 @@ def analyze_lateral(lm: np.ndarray, raw: np.ndarray, fps: float,
     for s in SIDES:
         idx = _IDX[s]
         hip, knee, ankle = _pt(lm, idx["hip"]), _pt(lm, idx["knee"]), _pt(lm, idx["ankle"])
-        heel, foot = _pt(lm, idx["heel"]), _pt(lm, idx["foot"])
+        # YOLOv8-Pose não tem calcanhar/ponta do pé: usa o tornozelo
+        heel = _pt_or(lm, idx["heel"], idx["ankle"])
+        foot = _pt_or(lm, idx["foot"], idx["ankle"])
 
         kflex = geo.knee_flexion(hip, knee, ankle)
         shank = geo.shank_angle(knee, ankle, fs)
@@ -240,6 +274,7 @@ def analyze_lateral(lm: np.ndarray, raw: np.ndarray, fps: float,
     cycles["pelvis_y"] = _normalize_cycles(pelvis[:, 1], np.array(events["ic"][near]), fps)
 
     meta = {"forward_sign": fs, "reference_side": near, "cadence_method": cad_method,
+            "foot_landmarks": has_foot_landmarks(lm),
             "leg_length_px": leg_px, "px_per_cm": px_per_cm}
     return AnalysisResult("lateral", fps, T, pd.DataFrame(ts), events, summary,
                           per_side, cycles, meta)

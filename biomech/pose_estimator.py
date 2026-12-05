@@ -1,11 +1,15 @@
 """
 Camada de estimação de pose.
 
-Define uma interface (``PoseEstimator``) e uma implementação baseada no
-MediaPipe PoseLandmarker (Tasks API). Para trocar por YOLOv8-Pose basta criar
-outra classe que implemente ``process(frame_bgr, timestamp_ms)`` retornando um
-array (33, 4) no mesmo layout [x_px, y_px, z, visibility] (mapeando os 17
-keypoints COCO para os índices do MediaPipe e deixando os demais como NaN).
+Define uma interface (``PoseEstimator``) e duas implementações:
+
+- ``MediaPipePoseEstimator``: PoseLandmarker do MediaPipe (Tasks API), 33 pontos,
+  inclui calcanhar e ponta do pé.
+- ``YoloPoseEstimator``: YOLOv8-Pose (Ultralytics), 17 keypoints COCO mapeados
+  para os índices do MediaPipe. Calcanhar/ponta do pé ficam NaN e o restante do
+  pipeline usa o tornozelo no lugar deles.
+
+Todas retornam um array (33, 4) no layout [x_px, y_px, z, visibility].
 """
 from __future__ import annotations
 
@@ -104,8 +108,111 @@ class MediaPipePoseEstimator(PoseEstimator):
         self._landmarker.close()
 
 
+# ---------------------------------------------------------------------------
+# YOLOv8-Pose
+# ---------------------------------------------------------------------------
+# Índice COCO (0..16) -> índice MediaPipe (0..32)
+COCO_TO_MEDIAPIPE = {
+    0: 0,    # nariz
+    1: 2,    # olho esquerdo
+    2: 5,    # olho direito
+    3: 7,    # orelha esquerda
+    4: 8,    # orelha direita
+    5: 11, 6: 12,    # ombros
+    7: 13, 8: 14,    # cotovelos
+    9: 15, 10: 16,   # punhos
+    11: 23, 12: 24,  # quadris
+    13: 25, 14: 26,  # joelhos
+    15: 27, 16: 28,  # tornozelos
+}
+YOLO_VARIANTS = {"lite": "n", "full": "m", "heavy": "x"}
+
+
+def coco_to_mediapipe(kpts: np.ndarray) -> np.ndarray:
+    """Converte (17, 3) [x, y, conf] COCO em (33, 4) no layout do MediaPipe.
+
+    Pontos inexistentes no COCO (calcanhar, ponta do pé, dedos das mãos...)
+    ficam com x=y=NaN e visibilidade 0. Não há profundidade: z = 0.
+    """
+    out = np.full((N_LANDMARKS, 4), np.nan)
+    out[:, 3] = 0.0
+    for c, m in COCO_TO_MEDIAPIPE.items():
+        x, y, conf = kpts[c]
+        out[m] = (x, y, 0.0, conf)
+    return out
+
+
+class YoloPoseEstimator(PoseEstimator):
+    """YOLOv8-Pose (Ultralytics) com seleção do corredor entre várias pessoas.
+
+    O YOLO detecta todas as pessoas do quadro (útil em pista/rua, onde passam
+    outras pessoas). O corredor é escolhido assim:
+      - 1º frame: a pessoa com maior (área da caixa × confiança);
+      - frames seguintes: a pessoa cujo centro da caixa está mais próximo do
+        corredor anterior, desde que dentro de um raio proporcional ao seu
+        tamanho; caso contrário, volta ao critério de maior área.
+
+    ``variant``: "lite" (n), "full" (m), "heavy" (x) ou um nome de arquivo
+    de pesos (ex.: "yolov8s-pose.pt", "yolo11m-pose.pt").
+    """
+
+    def __init__(self, variant: str = "full", min_detection_conf: float = 0.4,
+                 device: Optional[str] = None, imgsz: int = 640, **_):
+        try:
+            from ultralytics import YOLO
+        except ImportError as e:  # pragma: no cover
+            raise ImportError("YOLOv8-Pose requer o pacote 'ultralytics' "
+                              "(pip install ultralytics).") from e
+        if variant in YOLO_VARIANTS:
+            weights = f"yolov8{YOLO_VARIANTS[variant]}-pose.pt"
+        else:
+            weights = variant
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        path = Path(weights)
+        if not path.is_absolute() and not path.exists():
+            path = MODELS_DIR / weights  # Ultralytics baixa os pesos para este caminho
+        self._model = YOLO(str(path))
+        self._conf = min_detection_conf
+        self._device = device
+        self._imgsz = imgsz
+        self._prev_center: Optional[np.ndarray] = None
+        self._prev_size: Optional[float] = None
+
+    def _select(self, boxes: np.ndarray) -> int:
+        """Índice da pessoa a seguir. ``boxes``: (N, 5) [x1, y1, x2, y2, conf]."""
+        centers = (boxes[:, :2] + boxes[:, 2:4]) / 2
+        sizes = np.hypot(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1])
+        if self._prev_center is not None:
+            dist = np.linalg.norm(centers - self._prev_center, axis=1)
+            i = int(np.argmin(dist))
+            if dist[i] < 0.5 * self._prev_size:
+                return i
+        area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+        return int(np.argmax(area * boxes[:, 4]))
+
+    def process(self, frame_bgr: np.ndarray, timestamp_ms: int) -> Optional[np.ndarray]:
+        res = self._model.predict(frame_bgr, conf=self._conf, imgsz=self._imgsz,
+                                  device=self._device, verbose=False)[0]
+        if res.keypoints is None or len(res.boxes) == 0:
+            return None
+        boxes = res.boxes.data[:, :5].cpu().numpy()
+        kpts = res.keypoints.data.cpu().numpy()  # (N, 17, 3)
+        if kpts.shape[-1] == 2:  # modelos sem confiança por keypoint
+            kpts = np.concatenate([kpts, np.ones(kpts.shape[:-1] + (1,))], axis=-1)
+        i = self._select(boxes)
+        b = boxes[i]
+        self._prev_center = (b[:2] + b[2:4]) / 2
+        self._prev_size = float(np.hypot(b[2] - b[0], b[3] - b[1]))
+        return coco_to_mediapipe(kpts[i])
+
+
+BACKENDS = ("mediapipe", "yolo")
+
+
 def create_estimator(backend: str = "mediapipe", **kwargs) -> PoseEstimator:
-    """Fábrica de estimadores (ponto de extensão para YOLOv8-Pose etc.)."""
+    """Fábrica de estimadores: ``backend`` = "mediapipe" ou "yolo"."""
     if backend == "mediapipe":
         return MediaPipePoseEstimator(**kwargs)
-    raise ValueError(f"Backend de pose não suportado: {backend}")
+    if backend in ("yolo", "yolov8"):
+        return YoloPoseEstimator(**kwargs)
+    raise ValueError(f"Backend de pose não suportado: {backend}. Use {BACKENDS}.")

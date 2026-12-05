@@ -3,6 +3,7 @@
 
 Exemplo:
     python run_analysis.py corrida_lateral.mp4 --view lateral --height 178
+    python run_analysis.py corrida_lateral.mp4 --backend yolo --model full
 """
 import argparse
 import logging
@@ -18,13 +19,18 @@ def main() -> None:
     p.add_argument("video", type=Path)
     p.add_argument("--view", choices=["lateral", "posterior"], default="lateral")
     p.add_argument("--height", type=float, default=None, help="altura do corredor (cm)")
-    p.add_argument("--model", choices=["lite", "full", "heavy"], default="full")
+    p.add_argument("--backend", choices=["mediapipe", "yolo"], default="mediapipe",
+                   help="estimador de pose: MediaPipe (33 pontos) ou YOLOv8-Pose (17 pontos COCO)")
+    p.add_argument("--model", default="full",
+                   help="lite | full | heavy (YOLO: n | m | x) ou arquivo de pesos YOLO, "
+                        "ex.: yolov8s-pose.pt")
     p.add_argument("--out", type=Path, default=Path("outputs"))
     p.add_argument("--no-video", action="store_true", help="não renderiza o vídeo anotado")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    cfg = ProcessingConfig(model_variant=args.model, runner_height_cm=args.height)
+    cfg = ProcessingConfig(pose_backend=args.backend, model_variant=args.model,
+                           runner_height_cm=args.height)
 
     def progress(frac, msg):
         print(f"\r[{frac:6.1%}] {msg:<60}", end="", flush=True)

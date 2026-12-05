@@ -23,6 +23,7 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 class LM:
     NOSE = 0
+    L_EAR, R_EAR = 7, 8
     L_SHOULDER, R_SHOULDER = 11, 12
     L_ELBOW, R_ELBOW = 13, 14
     L_WRIST, R_WRIST = 15, 16
@@ -54,6 +55,7 @@ LEG_LENGTH_RATIO = 0.491
 # ---------------------------------------------------------------------------
 @dataclass
 class ProcessingConfig:
+    pose_backend: str = "mediapipe"      # "mediapipe" | "yolo" (YOLOv8-Pose)
     model_variant: str = "full"          # "lite" | "full" | "heavy"
     min_visibility: float = 0.5          # abaixo disso o ponto é tratado como ausente
     filter_cutoff_hz: float = 7.0        # corte do Butterworth passa-baixa

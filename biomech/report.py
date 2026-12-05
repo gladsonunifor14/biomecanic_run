@@ -65,12 +65,16 @@ def build_markdown(result: AnalysisResult, findings: list[MetricFinding] | None 
         "",
         f"- Duração analisada: {result.n_frames / result.fps:.1f} s "
         f"({result.n_frames} frames @ {result.fps:.0f} fps)",
+        f"- Estimador de pose: {m.get('pose_backend', '-')}",
         f"- Taxa de detecção do corredor: {m.get('detection_rate', 0):.0%}",
         f"- Método da cadência: {m.get('cadence_method', '-')}",
     ]
     if result.view == "lateral":
         lado = {"L": "esquerdo", "R": "direito"}.get(m.get("reference_side"), "?")
         lines.append(f"- Lado de referência (mais próximo da câmera): {lado}")
+        if m.get("foot_landmarks") is False:
+            lines.append("- ℹ️ Sem calcanhar/ponta do pé (YOLOv8-Pose): eventos de contato "
+                         "estimados pelo tornozelo.")
         if not m.get("px_per_cm"):
             lines.append("- ⚠️ Altura não informada: distâncias reportadas apenas em % da perna.")
     lines += ["", "## Resumo das métricas", "",

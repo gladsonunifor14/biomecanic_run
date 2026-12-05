@@ -23,7 +23,15 @@ with st.sidebar:
                                            "posterior": "Posterior (de costas)"}[v])
     height = st.number_input("Altura do corredor (cm) – p/ métricas em cm", 0, 230, 175,
                              help="0 = não informar (distâncias em % do comprimento da perna)")
+    backend = st.radio("Estimador de pose", ["mediapipe", "yolo"],
+                       format_func=lambda b: {"mediapipe": "MediaPipe (33 pontos)",
+                                              "yolo": "YOLOv8-Pose (17 pontos COCO)"}[b],
+                       help="YOLOv8 lida melhor com várias pessoas no quadro; não estima "
+                            "calcanhar/ponta do pé (o tornozelo é usado nos eventos).")
     model = st.selectbox("Modelo de pose", ["lite", "full", "heavy"], index=1,
+                         format_func=lambda m: m if backend == "mediapipe" else
+                         {"lite": "lite (yolov8n)", "full": "full (yolov8m)",
+                          "heavy": "heavy (yolov8x)"}[m],
                          help="heavy = mais preciso e mais lento")
     cutoff = st.slider("Filtro passa-baixa (Hz)", 3.0, 12.0, 7.0, 0.5)
     min_vis = st.slider("Visibilidade mínima do landmark", 0.1, 0.9, 0.5, 0.05)
@@ -39,7 +47,7 @@ if uploaded and st.button("▶️ Analisar", type="primary"):
     src = work / uploaded.name
     src.write_bytes(uploaded.getbuffer())
 
-    cfg = ProcessingConfig(model_variant=model, runner_height_cm=height or None,
+    cfg = ProcessingConfig(pose_backend=backend, model_variant=model, runner_height_cm=height or None,
                            filter_cutoff_hz=cutoff, min_visibility=min_vis)
     bar = st.progress(0.0, "Iniciando…")
     try:
