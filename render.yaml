@@ -1,0 +1,26 @@
+# Blueprint do Render: https://render.com/docs/blueprint-spec
+# Schema: https://render.com/schema/render.yaml.json
+services:
+  - type: web
+    name: biomecanic-run
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Processamento de vídeo é pesado: o plano free (0,1 CPU / 512 MB) não aguenta.
+    # standard = 1 CPU / 2 GB RAM. Use pro (2 CPU / 4 GB) para vídeos longos ou o modelo "heavy".
+    plan: standard
+    # virginia é a região do Render mais próxima do Brasil
+    region: virginia
+    # Branch publicada; troque para "main" depois de fazer o merge
+    branch: claude/optimistic-einstein-mpariw
+    autoDeployTrigger: commit
+    healthCheckPath: /_stcore/health
+    # Dá tempo para análises em andamento terminarem durante um novo deploy
+    maxShutdownDelaySeconds: 120
+    buildFilter:
+      ignoredPaths:
+        - README.md
+        - tests/**
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"

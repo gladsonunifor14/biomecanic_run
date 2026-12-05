@@ -1,0 +1,16 @@
+.git
+.gitignore
+.pytest_cache
+**/__pycache__
+*.pyc
+.venv
+venv
+models
+outputs
+tests
+*.mp4
+*.mov
+*.avi
+*.pt
+render.yaml
+README.md

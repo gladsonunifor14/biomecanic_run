@@ -18,6 +18,7 @@ biomecanic_run/
 ├── app.py                    # Interface Streamlit (upload, vídeo, gráficos, relatório)
 ├── run_analysis.py           # CLI (processamento em lote / sem interface)
 ├── requirements.txt
+├── Dockerfile  .dockerignore  render.yaml  .streamlit/config.toml   # deploy
 ├── requirements-yolo.txt     # extras para o YOLOv8-Pose (ultralytics/PyTorch)
 ├── biomech/
 │   ├── config.py             # Índices dos landmarks, parâmetros, FAIXAS DE REFERÊNCIA
@@ -128,6 +129,36 @@ Testes:
 ```bash
 python -m pytest -q
 ```
+
+## Deploy (Docker / Render)
+
+A imagem (`Dockerfile`) usa Python 3.12, instala as bibliotecas de sistema do
+MediaPipe (`libegl1`, `libgles2`) e o `ffmpeg`, e já inclui os modelos
+`lite`/`full`/`heavy` do MediaPipe (o container funciona sem internet). Roda como
+usuário sem privilégios e responde ao health check em `/_stcore/health`. A imagem
+de produção **não** inclui o YOLOv8 (PyTorch deixaria a imagem bem maior).
+
+Rodar localmente:
+
+```bash
+docker build -t biomecanic-run .
+```
+
+```bash
+docker run -p 8501:8501 biomecanic-run
+```
+
+Abra http://localhost:8501.
+
+**Render** — o `render.yaml` define um Web Service Docker (plano `standard`,
+1 CPU / 2 GB, região `virginia`, a mais próxima do Brasil):
+
+1. No painel do Render: **New → Blueprint** e selecione este repositório.
+2. Confirme a criação do serviço `biomecanic-run`; o build leva alguns minutos.
+3. Cada push na branch configurada em `branch:` faz um novo deploy.
+
+Observações: o disco do Render é efêmero (os resultados ficam só na sessão do
+navegador) e o upload máximo de vídeo é 300 MB (`.streamlit/config.toml`).
 
 ## Verificação: o vídeo tem corrida?
 

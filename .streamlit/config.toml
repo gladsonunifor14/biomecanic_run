@@ -1,0 +1,10 @@
+[server]
+headless = true
+# Tamanho máximo do upload de vídeo (MB)
+maxUploadSize = 300
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
