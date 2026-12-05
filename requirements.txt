@@ -1,0 +1,18 @@
+# --- Visão computacional / pose ---
+mediapipe>=0.10.14          # PoseLandmarker (Tasks API)
+opencv-python-headless>=4.9 # leitura/escrita de vídeo e desenho
+
+# --- Cálculo numérico / sinais ---
+numpy>=1.26
+scipy>=1.11                 # Butterworth, find_peaks, interpolação
+pandas>=2.1                 # séries temporais / export CSV
+
+# --- Visualização / interface ---
+matplotlib>=3.8
+streamlit>=1.35
+
+# --- Re-encode do vídeo para H.264 (reprodução no navegador) ---
+imageio-ffmpeg>=0.5
+
+# --- Testes ---
+pytest>=8.0
